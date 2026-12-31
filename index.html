@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tal til ESP32</title>
+  <style>
+    body { font: 18px system-ui, sans-serif; max-width: 650px; margin: 4rem auto; padding: 0 1rem; }
+    button, input { font: inherit; padding: .65rem; margin: .3rem 0; }
+    input { width: min(96%, 460px); }
+    #result { white-space: pre-wrap; padding: 1rem; background: #f0f0f0; border-radius: .5rem; }
+  </style>
+</head>
+<body>
+  <h1>Tal til ESP32</h1>
+  <p>Sig fx "tænd den røde LED", "skift til blå" eller "sluk lyset".</p>
+  <button id="mic">Tal i mikrofon</button>
+  <p>Du kan også skrive kommandoen:</p>
+  <form id="form"><input id="text" placeholder="Tænd den grønne LED" required><button>Send</button></form>
+  <p id="result" aria-live="polite">Klar.</p>
+  <script>
+    const result = document.querySelector('#result');
+    const input = document.querySelector('#text');
+    async function sendCommand(text) {
+      result.textContent = `Du sagde: ${text}\nSpørger Ollama ...`;
+      try {
+        const response = await fetch('/api/speak', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error ?? 'Ukendt fejl');
+        result.textContent = `Du sagde: ${text}\nLLM valgte: ${data.color}\nRGB: ${JSON.stringify(data.rgb)}\nESP32 henter farven ved næste GET /api/rgb.`;
+      } catch (error) { result.textContent = `Fejl: ${error.message}`; }
+    }
+    document.querySelector('#form').addEventListener('submit', event => {
+      event.preventDefault(); sendCommand(input.value.trim());
+    });
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    document.querySelector('#mic').addEventListener('click', () => {
+      if (!Recognition) {
+        result.textContent = 'Talegenkendelse understøttes ikke her. Prøv Chrome eller Edge, eller brug tekstfeltet.';
+        return;
+      }
+      const recognition = new Recognition();
+      recognition.lang = 'da-DK';
+      recognition.interimResults = false;
+      recognition.onresult = event => {
+        const text = event.results[0][0].transcript;
+        input.value = text;
+        sendCommand(text);
+      };
+      recognition.onerror = event => result.textContent = `Mikrofonfejl: ${event.error}. Brug eventuelt tekstfeltet.`;
+      result.textContent = 'Lytter ...';
+      recognition.start();
+    });
+  </script>
+</body>
+</html>

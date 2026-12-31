@@ -1,0 +1,159 @@
+
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <DHT.h>
+
+// Wi-Fi
+const char* ssid = "";
+const char* password = "";
+
+// IP-adressen paa din Windows-pc
+const char* server = "http://192.168.1.92:3000";
+
+// DHT11-sensor
+#define DHT_PIN 4
+#define DHT_TYPE DHT11
+
+// Intern RGB-LED
+#define RGB_PIN 48
+
+DHT dht(DHT_PIN, DHT_TYPE);
+
+void connectWiFi() {
+  Serial.print("Forbinder til Wi-Fi");
+
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+  Serial.println("Wi-Fi forbundet!");
+
+  Serial.print("ESP32 IP: ");
+  Serial.println(WiFi.localIP());
+}
+
+// Send sensordata til Node.js
+void sendSensorData() {
+
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+
+  if (isnan(temperature) || isnan(humidity)) {
+    Serial.println("Fejl ved laesning af DHT11");
+    return;
+  }
+
+  Serial.printf(
+    "Temperatur: %.1f C, Luftfugtighed: %.1f %%\n",
+    temperature,
+    humidity
+  );
+
+  HTTPClient http;
+
+  String url = String(server) + "/api/sensor";
+
+  http.begin(url);
+  http.setTimeout(3000);
+  http.addHeader("Content-Type", "application/json");
+
+  String json = "{\"temperature\":";
+  json += String(temperature, 1);
+  json += ",\"humidity\":";
+  json += String(humidity, 1);
+  json += "}";
+
+  int code = http.POST(json);
+
+  Serial.printf("POST /api/sensor: %d\n", code);
+
+  http.end();
+}
+
+// Hent RGB-farve fra Node.js
+void updateRGB() {
+
+  HTTPClient http;
+
+  String url = String(server) + "/api/rgb";
+
+  http.begin(url);
+  http.setTimeout(3000);
+
+  int code = http.GET();
+
+  if (code == 200) {
+
+    String response = http.getString();
+
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+
+    // Serveren sender eksempelvis:
+    // {"red":30,"green":0,"blue":0}
+
+    // Simpel JSON-parsing til dette eksempel
+    int rPos = response.indexOf("\"red\":");
+    int gPos = response.indexOf("\"green\":");
+    int bPos = response.indexOf("\"blue\":");
+
+    if (rPos >= 0 && gPos >= 0 && bPos >= 0) {
+
+      red = response.substring(rPos + 6).toInt();
+      green = response.substring(gPos + 8).toInt();
+      blue = response.substring(bPos + 7).toInt();
+
+      red = constrain(red, 0, 255);
+      green = constrain(green, 0, 255);
+      blue = constrain(blue, 0, 255);
+
+      neopixelWrite(RGB_PIN, red, green, blue);
+
+      Serial.printf(
+        "RGB: %d, %d, %d\n",
+        red, green, blue
+      );
+    }
+
+  } else {
+    Serial.printf("GET /api/rgb: %d\n", code);
+  }
+
+  http.end();
+}
+
+void setup() {
+
+  Serial.begin(115200);
+  delay(2000);
+
+  Serial.println("ESP32-S3 STARTET!");
+
+  // Sluk intern RGB ved start
+  neopixelWrite(RGB_PIN, 0, 0, 0);
+
+  dht.begin();
+
+  connectWiFi();
+}
+
+void loop() {
+
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("Wi-Fi afbrudt. Proever igen...");
+    WiFi.reconnect();
+    delay(1000);
+    return;
+  }
+
+  sendSensorData();
+
+  updateRGB();
+
+  delay(2000);
+}
